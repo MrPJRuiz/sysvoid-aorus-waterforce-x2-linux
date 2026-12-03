@@ -140,6 +140,20 @@ def playback_status(c, names=None):
     }
 
 
+def overlay_status(c, mode, firmware):
+    """Report custom-mode flags without changing the display."""
+    if mode != 7 or tuple(map(int, firmware.split('.'))) < (2, 0):
+        return None
+    display = c.query(b'\xdf')[2:54]
+    show_text, show_logo, show_cpu_info = c.query(b'\xc1')[2:5]
+    return {
+        'show_text': show_text,
+        'show_aorus_logo': show_logo,
+        'show_cpu_info': show_cpu_info,
+        'display_zones': [list(display[start:start + 13]) for start in range(0, 52, 13)],
+    }
+
+
 def play(c, name):
     names = list_media(c)
     if name not in names:
@@ -197,7 +211,8 @@ def main(argv=None):
     p.add_argument('--manage-service', action='store_true', help='root: temporarily stop/resume active temperature service')
     sub = p.add_subparsers(dest='action', required=True)
     sub.add_parser('list')
-    sub.add_parser('playback-status', help='read media order and selection without changing settings')
+    status = sub.add_parser('playback-status', help='read media order and selection without changing settings')
+    status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
     convert = sub.add_parser('prepare', help='offline conversion, no USB access')
     convert.add_argument('source')
@@ -234,6 +249,8 @@ def main(argv=None):
             names = list_media(c)
             result = {'model': c.model(), 'firmware': c.firmware(),
                       'files': names, **playback_status(c, names)}
+            if args.overlay:
+                result['overlay'] = overlay_status(c, result['mode'], result['firmware'])
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)

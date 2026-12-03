@@ -21,7 +21,7 @@ python3.11 -m waterforce_linux media prepare photo.png preview.mkv
 sudo python3.11 -m waterforce_linux media --manage-service list
 
 # Inspect configured playback without saving or uploading:
-sudo python3.11 -m waterforce_linux media --manage-service playback-status
+sudo python3.11 -m waterforce_linux media --manage-service playback-status --overlay
 
 # Upload a picture and show it:
 sudo python3.11 -m waterforce_linux media --manage-service upload photo.png --name photo.mkv --play
@@ -72,6 +72,13 @@ contained no temperature graphics. Mode 7 persisted after the monitor resumed.
 The controls for placement and visibility of that temperature field remain
 unverified. Include the model and firmware from `playback-status` when comparing
 reports across units.
+
+For mode 7 on F2.x, `playback-status --overlay` also reads the four display
+zones (`DF`) and the text, AORUS logo and CPU-information flags (`C1`) used by
+the Windows Cooler module when loading a custom layout. It reports device
+values without changing them. In other modes and on older firmware, it
+reports `overlay: null`. The values describe configuration, while a visual
+check is still needed to establish what the firmware actually draws.
 
 ## Protocol
 

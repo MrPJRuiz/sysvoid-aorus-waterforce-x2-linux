@@ -2,7 +2,7 @@ from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from waterforce_linux import media
 from waterforce_linux.device import CHUNK
 
@@ -120,6 +120,25 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(status['selected_files'], ['original.mkv'])
         self.assertEqual(c.sent, [b'\xf3\x02'])
         self.assertFalse(c.saved)
+
+    def test_overlay_reads_vendor_flags_and_four_display_zones(self, sleep):
+        c = Mock()
+        flags = bytes([0, 0, 0, 1] + [0] * 48)
+        c.query.side_effect = [b'\x99\xdf' + flags, b'\x99\xc1\x00\x01\x01']
+        result = media.overlay_status(c, 7, '2.0')
+        self.assertEqual(result['show_cpu_info'], 1)
+        self.assertEqual(result['show_aorus_logo'], 1)
+        self.assertEqual(result['display_zones'][0][3], 1)
+        self.assertEqual([len(zone) for zone in result['display_zones']], [13] * 4)
+        self.assertEqual([call.args[0] for call in c.query.call_args_list], [b'\xdf', b'\xc1'])
+        c.send.assert_not_called()
+        c.save.assert_not_called()
+
+    def test_overlay_skips_queries_outside_f2_custom_mode(self, sleep):
+        c = Mock()
+        self.assertIsNone(media.overlay_status(c, 2, '2.0'))
+        self.assertIsNone(media.overlay_status(c, 7, '1.2'))
+        c.query.assert_not_called()
 
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()
