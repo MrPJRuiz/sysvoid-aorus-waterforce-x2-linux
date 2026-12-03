@@ -106,7 +106,10 @@ def find_hidraw() -> list[tuple[str, int]]:
         parts = hid_id.split(":")
         if len(parts) != 3:
             continue
-        vid, pid = int(parts[1], 16), int(parts[2], 16)
+        try:
+            vid, pid = int(parts[1], 16), int(parts[2], 16)
+        except ValueError:
+            continue
         if vid == VENDOR_ID and pid in PRODUCT_IDS:
             found.append(("/dev/" + os.path.basename(sysdir), pid))
     return found
@@ -149,7 +152,8 @@ class Cooler:
             if time.monotonic() > deadline:
                 raise CoolerError("input did not drain; another client may be running")
             try:
-                os.read(self.fd, IN_LEN)
+                if not os.read(self.fd, IN_LEN):
+                    raise CoolerError("device disconnected while draining input")
             except BlockingIOError:
                 break
 
@@ -166,6 +170,10 @@ class Cooler:
 
     def query(self, payload: bytes, timeout: float = 1.0, match: int = 1) -> bytes:
         """Send a command and return the 256-byte reply that echoes its first `match` bytes."""
+        if not payload or not 1 <= match <= min(len(payload), IN_LEN - 1):
+            raise ValueError("invalid query payload or match length")
+        if timeout <= 0:
+            raise ValueError("query timeout must be positive")
         self._drain()
         self.send(payload)
         deadline = time.monotonic() + timeout
@@ -178,7 +186,11 @@ class Cooler:
                 if e.errno == errno.EAGAIN:
                     continue
                 raise CoolerError(f"read failed: {e}") from e
+            if not reply:
+                raise CoolerError("device disconnected while awaiting reply")
             if reply[:1] == bytes([REPORT_ID]) and reply[1:1 + match] == payload[:match]:
+                if len(reply) != IN_LEN:
+                    raise CoolerError(f"truncated HID reply: {len(reply)} of {IN_LEN} bytes")
                 return reply
         raise CoolerError(f"no reply to command 0x{payload[0]:02x}")
 
