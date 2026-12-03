@@ -140,6 +140,33 @@ class MediaTests(unittest.TestCase):
         self.assertIsNone(media.overlay_status(c, 7, '1.2'))
         c.query.assert_not_called()
 
+    def test_overlay_probe_preserves_other_flags_and_restores(self, sleep):
+        c = Mock()
+        c.screen_mode.return_value = 7
+        c.firmware.return_value = '2.0'
+        original = b'\x99\xc1\x00\x01\x01'
+        hidden = b'\x99\xc1\x00\x01\x00'
+        c.query.side_effect = [original, hidden, original]
+        result = media.test_cpu_overlay(c)
+        self.assertTrue(result['original_flags_restored'])
+        self.assertEqual([call.args[0] for call in c.send.call_args_list],
+                         [b'\xc0\x00\x01\x00', b'\xc0\x00\x01\x01'])
+        c.save.assert_not_called()
+
+    def test_overlay_probe_restores_after_interrupt_or_readback_mismatch(self, sleep):
+        original = b'\x99\xc1\x00\x01\x01'
+        for failure in (KeyboardInterrupt(), original):
+            with self.subTest(failure=failure):
+                c = Mock()
+                c.screen_mode.return_value = 7
+                c.firmware.return_value = '2.0'
+                c.query.side_effect = [original, failure, original]
+                expected = KeyboardInterrupt if isinstance(failure, KeyboardInterrupt) else RuntimeError
+                with self.assertRaises(expected):
+                    media.test_cpu_overlay(c)
+                c.send.assert_called_with(b'\xc0\x00\x01\x01')
+                c.save.assert_not_called()
+
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()
         with patch.object(c, 'save', wraps=c.save) as save, patch.object(

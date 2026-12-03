@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -154,6 +155,36 @@ def overlay_status(c, mode, firmware):
     }
 
 
+def test_cpu_overlay(c):
+    """Hide CPU information for five seconds, then restore the original flags."""
+    if c.screen_mode() != 7 or tuple(map(int, c.firmware().split('.'))) < (2, 0):
+        raise RuntimeError('The overlay test requires F2.x or later in custom mode 7')
+    original = c.query(b'\xc1')[2:5]
+    if len(original) != 3 or any(flag not in (0, 1) for flag in original):
+        raise RuntimeError('Unrecognized overlay flags; no settings changed')
+    if original[2] == 0:
+        raise RuntimeError('CPU information is already disabled; no settings changed')
+    hidden = original[:2] + b'\x00'
+
+    def set_flags(flags):
+        c.send(b'\xc0' + flags)
+        time.sleep(.2)
+        if c.query(b'\xc1')[2:5] != flags:
+            raise RuntimeError(f'Overlay flags did not read back as {list(flags)}')
+
+    print('Watch the LCD now. The test will restore the original flags automatically.', file=sys.stderr, flush=True)
+    try:
+        set_flags(hidden)
+        time.sleep(5)
+    finally:
+        try:
+            set_flags(original)
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError(f'Could not verify restoration of the overlay flags: {exc}') from exc
+    return {'cpu_info_hidden_readback': True, 'original_flags_restored': True,
+            'saved': False, 'visible_change_verified': False}
+
+
 def play(c, name):
     names = list_media(c)
     if name not in names:
@@ -213,6 +244,7 @@ def main(argv=None):
     sub.add_parser('list')
     status = sub.add_parser('playback-status', help='read media order and selection without changing settings')
     status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
+    sub.add_parser('test-cpu-overlay', help='hide CPU information briefly, then restore without saving')
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
     convert = sub.add_parser('prepare', help='offline conversion, no USB access')
     convert.add_argument('source')
@@ -251,6 +283,8 @@ def main(argv=None):
                       'files': names, **playback_status(c, names)}
             if args.overlay:
                 result['overlay'] = overlay_status(c, result['mode'], result['firmware'])
+        elif args.action == 'test-cpu-overlay':
+            result = test_cpu_overlay(c)
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)
