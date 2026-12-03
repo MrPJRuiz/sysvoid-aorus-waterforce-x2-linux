@@ -72,6 +72,15 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(c.position, 2)
         self.assertTrue(c.saved)
         self.assertFalse(any(p[0] in (0xf0, 0xfe) for p in c.sent))
+    def test_activate_custom_mode_before_selecting_in_its_order(self, sleep):
+        c = FakeCooler()
+        with patch.object(media, 'list_media', side_effect=[
+                ['original.mkv', 'new.mkv'], ['new.mkv', 'original.mkv'],
+                ['new.mkv', 'original.mkv']]):
+            media.play(c, 'new.mkv')
+        self.assertEqual(c.sent, [b'\xfb\x0a\x07', b'\xe7\x07\x00',
+                                  b'\xf6\x07\x0a\x01'])
+
     def test_read_only_status_maps_positions_and_reports_unknown_slots(self, sleep):
         c = FakeCooler()
         c.mode = 7

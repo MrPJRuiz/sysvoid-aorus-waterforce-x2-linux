@@ -77,9 +77,10 @@ with checks against the Windows Cooler module's media API:
 - `F2 marker data` carries 6,141 bytes per full report (`marker=FD`); the last
   partial report uses its length modulo 256. Reports are padded by the transport.
 - `F1 02 size_be32` commits animation media. The directory is polled afterward.
-- `F6 07 interval position` selects a one-based position in the current list.
 - `FB interval 07` selects the custom-animation-only mode loop; `E7 07 00`
-  activates it. `FD 07` reads playback selection and `E8` reads screen mode.
+  activates it. GCC waits 200 ms after activation before loading layout settings.
+- `F6 07 interval position` selects a one-based position in the active layout’s
+  list. `FD 07` reads playback selection and `E8` reads screen mode.
 - `B6` applies/saves playback settings after readback passes; required for visible
   playback changes on the tested F2.0 device.
 

@@ -144,13 +144,18 @@ def play(c, name):
     names = list_media(c)
     if name not in names:
         raise ValueError('Filename not found on cooler')
-    position = names.index(name) + 1
-    # Select a position in the existing order; never rewrite order or delete files.
-    c.send(bytes([0xf6, 7, 10, position]))
-    time.sleep(.1)
+    # GCC activates the target layout and waits before updating its carousel.
     c.send(b'\xfb\x0a\x07')  # screen-mode loop contains only Custom GIF
     c.send(b'\xe7\x07\x00')
     time.sleep(.2)
+    # Resolve the position in the active layout's order without rewriting it.
+    names = list_media(c)
+    if name not in names:
+        raise RuntimeError('Filename disappeared after activating custom mode')
+    position = names.index(name) + 1
+    c.send(bytes([0xf6, 7, 10, position]))
+    time.sleep(.1)
+
     def check(phase, names=None):
         status = playback_status(c, names)
         # The interval controls switching between clips. A one-clip loop can
