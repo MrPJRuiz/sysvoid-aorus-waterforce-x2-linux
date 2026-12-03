@@ -11,6 +11,7 @@ class FakeCooler:
         self.pending = None
         self.free = 40000
         self.position = 0
+        self.interval = 10
         self.mode = 1
         self.saved = False
         self.commit = True
@@ -23,7 +24,7 @@ class FakeCooler:
     def query(self, p, match=1):
         if p[0] == 0xf4: return b'\x99\xf4\x02' + bytes([len(self.names)])
         if p[0] == 0xf5: return b'\x99' + p + bytes(2) + self.names[p[2]].encode() + bytes(1)
-        if p[0] == 0xfd: return bytes([0x99, 0xfd, 7, 10, self.position, 0])
+        if p[0] == 0xfd: return bytes([0x99, 0xfd, 7, self.interval, self.position, 0])
         raise AssertionError(p)
     def storage_free_kb(self): return self.free
     def screen_mode(self): return self.mode
@@ -82,6 +83,15 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(media.playback_status(c)['selected_files'], [None])
         self.assertEqual(c.sent, [b'\xf3\x02'] * 2)
         self.assertFalse(c.saved)
+
+    def test_single_clip_accepts_device_reported_interval(self, sleep):
+        c = FakeCooler()
+        c.interval = 5
+        with patch.object(c, 'save', wraps=c.save) as save:
+            status = media.play(c, 'original.mkv')
+        self.assertEqual(status['interval_seconds'], 5)
+        self.assertEqual(status['selected_files'], ['original.mkv'])
+        save.assert_called_once()
 
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()

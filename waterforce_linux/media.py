@@ -153,8 +153,10 @@ def play(c, name):
     time.sleep(.2)
     def check(phase, names=None):
         status = playback_status(c, names)
-        if (status['mode'] != 7 or status['interval_seconds'] != 10
-                or status['positions'] != [position] or status['selected_files'] != [name]):
+        # The interval controls switching between clips. A one-clip loop can
+        # report a different interval on the 360 ICE without changing selection.
+        if (status['mode'] != 7 or status['positions'] != [position]
+                or status['selected_files'] != [name]):
             raise RuntimeError(f'Playback selection {phase} did not match {name!r}: {status}')
         return status
 

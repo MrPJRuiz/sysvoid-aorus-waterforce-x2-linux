@@ -50,8 +50,9 @@ this step. Upload without `--play` only stores the file.
 Existing filenames are refused (case-insensitive), and existing files are never
 deleted or reordered. Choose a new `.mkv` name, at most 64 UTF-8 bytes. Uploads
 check free space, stop on write failure, and require the new name to appear in
-the directory before switching playback. Selection readback checks the interval, positions and filenames before and
-after Apply/Save. The status includes `visible_playback_verified: false` because
+the directory before switching playback. Selection readback checks mode, position and filename before and after
+Apply/Save. It reports the carousel interval separately because a single clip
+loops without switching to another file. The status includes `visible_playback_verified: false` because
 the device exposes configuration, while visible playback requires observing the LCD.
 
 ## Hardware validation
