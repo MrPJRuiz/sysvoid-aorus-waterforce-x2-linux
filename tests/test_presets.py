@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -25,6 +27,15 @@ class FakeCooler:
 
 
 class PresetTests(unittest.TestCase):
+    def test_offline_list_uses_english_or_traditional_chinese(self):
+        for flags, description in (([], "Large CPU temperature"),
+                                   (["--language", "zh-TW"], "CPU 溫度大字")):
+            with patch("waterforce_linux.media.idle_device") as idle, redirect_stdout(StringIO()) as out:
+                presets.main(["list", *flags])
+            self.assertIn(description, out.getvalue())
+            self.assertIn("jarvis", out.getvalue())
+            idle.assert_not_called()
+
     @patch('waterforce_linux.presets.time.sleep')
     def test_every_preset_only_changes_display_commands(self, sleep):
         allowed = {0xfb, 0xe7, 0xe2, 0xe4, 0xaa, 0xac, 0xae}

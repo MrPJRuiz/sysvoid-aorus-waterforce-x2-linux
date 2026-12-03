@@ -14,6 +14,8 @@ from .device import CHUNK, Cooler
 from .firmware import require_idle
 
 MAX_BYTES = 32 * 1024 * 1024
+STILL_FORMATS = ('.png', '.jpg', '.jpeg', '.webp', '.bmp')
+VIDEO_FORMATS = ('.gif', '.mp4', '.mkv', '.mov', '.webm')
 
 
 def validate_name(name):
@@ -33,17 +35,19 @@ def run_media_tool(args):
 def prepare(source, output, duration=10, fit='contain'):
     source = Path(source).expanduser().resolve(strict=True)
     output = Path(output).expanduser().resolve()
-    if not source.is_file() or source.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.mp4', '.mkv', '.mov', '.webm'):
+    suffix = source.suffix.lower()
+    if not source.is_file() or suffix not in STILL_FORMATS + VIDEO_FORMATS:
         raise ValueError('Expected a local PNG/JPEG/WebP/BMP/GIF/MP4/MKV/MOV/WebM file')
     if not 1 <= duration <= 60:
         raise ValueError('Duration must be 1–60 seconds')
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg or not shutil.which('ffprobe'):
         raise RuntimeError('Install ffmpeg (with libx264) and ffprobe and put them on PATH')
-    # Restrict input protocols: local media must not fetch referenced network resources.
-    args = [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe']
-    if source.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp', '.bmp'):
-        args += ['-loop', '1']
+    # Local files only. Exclude playlist demuxers and image sequence expansion.
+    args = [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
+            '-format_whitelist', 'image2,gif,mov,matroska']
+    if suffix in STILL_FORMATS:
+        args += ['-f', 'image2', '-pattern_type', 'none', '-loop', '1']
     if fit == 'contain':
         vf = 'scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2:black'
     elif fit == 'crop':

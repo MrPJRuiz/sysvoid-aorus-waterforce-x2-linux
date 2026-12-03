@@ -2,10 +2,12 @@
 """Read-only desktop telemetry and LCD mockup; never opens the cooler."""
 from concurrent.futures import ThreadPoolExecutor
 import argparse
+import signal
 import time
 
 from . import sensors, telemetry
 from .monitor import read_temperature
+from .studio import LcdStudio
 
 
 def safe_read(reader):
@@ -55,7 +57,7 @@ def main(argv=None):
         parser.exit(1, f"Desktop display unavailable: {exc}\n")
     root.title("sysVoid Waterforce Control — Desktop Preview")
     root.geometry("720x480")
-    root.minsize(650, 450)
+    root.minsize(650, 480)
     root.configure(bg="#0a1420")
     bg, cyan, muted = "#0a1420", "#67e8f9", "#93a9bc"
 
@@ -97,6 +99,15 @@ def main(argv=None):
         value = label(row, "—", 12, cyan)
         value.pack(side="right")
         values[key] = (value, suffix)
+    studio = None
+
+    def open_studio():
+        nonlocal studio
+        if studio is None or not studio.window.winfo_exists():
+            studio = LcdStudio(root, tk)
+        studio.window.lift()
+
+    tk.Button(root, text="LCD Studio…", command=open_studio).pack(anchor="w", padx=22)
     footer = label(root, "No device access. Preview is not sent to the physical LCD.", 10, muted)
     footer.pack(anchor="w", padx=22, pady=(0, 12))
 
@@ -104,9 +115,13 @@ def main(argv=None):
     sampler = HostSampler(args.gpu_index)
     future = None
     next_sample = 0.0
+    interrupted = False
 
     def poll():
         nonlocal future, next_sample
+        if interrupted:
+            root.quit()
+            return
         if future is not None and future.done():
             try:
                 data = future.result()
@@ -123,14 +138,26 @@ def main(argv=None):
             future = pool.submit(sampler.sample)
         root.after(100, poll)
 
-    def close():
-        pool.shutdown(wait=False, cancel_futures=True)
-        root.destroy()
+    def interrupt(signum, frame):
+        nonlocal interrupted
+        interrupted = True
 
-    root.protocol("WM_DELETE_WINDOW", close)
-    root.after(0, poll)
-    root.mainloop()
+    # Tk periodically returns to Python via poll(), even with no window input.
+    previous = signal.signal(signal.SIGINT, interrupt)
+    try:
+        root.protocol("WM_DELETE_WINDOW", root.quit)
+        root.after(0, poll)
+        root.mainloop()
+    finally:
+        try:
+            if studio is not None and studio.window.winfo_exists():
+                studio.close()
+        finally:
+            pool.shutdown(cancel_futures=True)
+            root.destroy()
+            signal.signal(signal.SIGINT, previous)
+    return 130 if interrupted else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
