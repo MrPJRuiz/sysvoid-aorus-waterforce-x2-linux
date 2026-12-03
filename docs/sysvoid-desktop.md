@@ -1,4 +1,4 @@
-# sysVoid Waterforce Control
+# sysVoid - AORUS WaterForce II
 
 The desktop shows live host CPU temperature, utilization, clock, RAM and
 available NVIDIA statistics. Its cyan JARVIS dial is a desktop design preview.

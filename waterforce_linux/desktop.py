@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read-only desktop telemetry and LCD mockup; never opens the cooler."""
+from importlib.resources import files
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import signal
@@ -9,6 +10,8 @@ from . import sensors, telemetry
 from .monitor import read_temperature
 from .studio import LcdStudio
 
+
+APP_NAME = "sysVoid - AORUS WaterForce II"
 
 def safe_read(reader):
     try:
@@ -55,7 +58,10 @@ def main(argv=None):
         root = tk.Tk()
     except tk.TclError as exc:
         parser.exit(1, f"Desktop display unavailable: {exc}\n")
-    root.title("sysVoid Waterforce Control — Desktop Preview")
+    root.title(APP_NAME)
+    icon_path = files("waterforce_linux").joinpath("assets", "sysvoid-waterforce.png")
+    icon = tk.PhotoImage(data=icon_path.read_bytes())
+    root.iconphoto(True, icon)
     root.geometry("720x480")
     root.minsize(650, 480)
     root.configure(bg="#0a1420")
@@ -65,7 +71,7 @@ def main(argv=None):
         return tk.Label(parent, text=text, bg=bg, fg=color,
                         font=("DejaVu Sans", size), anchor="w")
 
-    label(root, "sysVoid / WATERFORCE CONTROL", 18, cyan).pack(anchor="w", padx=22, pady=(18, 4))
+    label(root, APP_NAME, 18, cyan).pack(anchor="w", padx=22, pady=(18, 4))
     label(root, "READ-ONLY HOST MONITOR  •  LCD DESIGN PREVIEW", 10, muted).pack(anchor="w", padx=22)
     panel = tk.Frame(root, bg=bg)
     panel.pack(fill="both", expand=True, padx=20, pady=12)

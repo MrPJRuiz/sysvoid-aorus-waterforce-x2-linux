@@ -16,3 +16,6 @@ waterforce-linux = "waterforce_linux.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["waterforce_linux*"]
+
+[tool.setuptools.package-data]
+waterforce_linux = ["assets/sysvoid-waterforce.png"]

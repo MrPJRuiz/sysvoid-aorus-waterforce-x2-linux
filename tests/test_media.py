@@ -192,6 +192,24 @@ class MediaTests(unittest.TestCase):
                 c.send.assert_called_with(b'\xc0\x00\x01\x01')
                 c.save.assert_not_called()
 
+    def test_zone_probe_preserves_other_zones_and_restores_after_interrupt(self, sleep):
+        c = Mock()
+        c.screen_mode.return_value = 7
+        c.firmware.return_value = '2.0'
+        c.model.return_value = 'GP-AORUS WATERFORCE X II 360I'
+        original = bytearray(52)
+        original[3] = original[30] = 1
+        requested = original.copy()
+        requested[3], requested[16] = 0, 1
+        c.query.side_effect = [b'\x99\xc1\x00\x01\x01', b'\x99\xdf' + original,
+                               b'\x99\xdf' + requested, b'\x99\xdf' + original]
+        sleep.side_effect = [.2, KeyboardInterrupt(), .2]
+        with self.assertRaises(KeyboardInterrupt):
+            media.test_cpu_overlay_zone(c)
+        self.assertEqual([call.args[0] for call in c.send.call_args_list],
+                         [b'\xe2' + requested, b'\xe2' + original])
+        c.save.assert_not_called()
+
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()
         with patch.object(c, 'save', wraps=c.save) as save, patch.object(

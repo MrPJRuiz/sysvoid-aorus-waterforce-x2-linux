@@ -209,6 +209,39 @@ def test_cpu_overlay(c):
             'saved': False, 'visible_change_verified': False}
 
 
+def test_cpu_overlay_zone(c):
+    """Try zone 2 briefly and restore the complete custom-mode zone table."""
+    if not read_cpu_overlay_flags(c)[2]:
+        raise RuntimeError('Show the CPU overlay before running the zone test')
+    if c.firmware() != '2.0' or c.model() != 'GP-AORUS WATERFORCE X II 360I':
+        raise RuntimeError('The zone probe is limited to the X II 360 ICE with firmware 2.0')
+    original = c.query(b'\xdf')[2:54]
+    if (len(original) != 52 or any(flag not in (0, 1) for flag in original)
+            or original[:13] != bytes([0, 0, 0, 1] + [0] * 9) or any(original[13:26])):
+        raise RuntimeError('The zone probe requires only temperature in zone 1 and an empty zone 2')
+    requested = bytearray(original)
+    requested[3], requested[16] = 0, 1
+
+    def write_zones(zones):
+        c.send(b'\xe2' + zones)
+        time.sleep(.2)
+        if c.query(b'\xdf')[2:54] != zones:
+            raise RuntimeError('Display zones did not match the requested settings')
+
+    print('Watch where the temperature appears. The original zones will be restored automatically.',
+          file=sys.stderr, flush=True)
+    try:
+        write_zones(requested)
+        time.sleep(5)
+    finally:
+        try:
+            write_zones(original)
+        except (OSError, RuntimeError, CoolerError) as exc:
+            raise RuntimeError(f'Could not verify restoration of the display zones: {exc}') from exc
+    return {'requested_zone': 2, 'original_zones_restored': True, 'saved': False,
+            'visible_change_verified': False}
+
+
 def play(c, name):
     names = list_media(c)
     if name not in names:
@@ -269,6 +302,7 @@ def main(argv=None):
     status = sub.add_parser('playback-status', help='read media order and selection without changing settings')
     status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
     sub.add_parser('test-cpu-overlay', help='hide CPU information briefly, then restore without saving')
+    sub.add_parser('test-cpu-overlay-zone', help='try zone 2 briefly, then restore without saving')
     overlay = sub.add_parser('cpu-overlay', help='show or hide CPU information without saving')
     overlay.add_argument('visibility', choices=('show', 'hide'))
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
@@ -311,6 +345,8 @@ def main(argv=None):
                 result['overlay'] = overlay_status(c, result['mode'], result['firmware'])
         elif args.action == 'test-cpu-overlay':
             result = test_cpu_overlay(c)
+        elif args.action == 'test-cpu-overlay-zone':
+            result = test_cpu_overlay_zone(c)
         elif args.action == 'cpu-overlay':
             result = set_cpu_overlay(c, args.visibility == 'show')
         elif args.action == 'temperature':

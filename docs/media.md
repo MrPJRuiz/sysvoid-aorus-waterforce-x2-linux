@@ -68,8 +68,11 @@ sudo python3.11 -m waterforce_linux media --manage-service cpu-overlay show
 
 The control preserves the text and logo flags and verifies the new value by
 reading it back. The command sends no Apply/Save request. Visibility may revert
-after power cycling or changing display modes. The position of the field is
-not controlled here.
+after power cycling or changing display modes. The Windows Cooler module lets users select metrics for two custom-mode
+display zones. On the X II 360 ICE F2.0, `test-cpu-overlay-zone` temporarily
+moves the temperature selection from zone 1 to an empty zone 2 for five
+seconds, then restores the original zone table without saving. The probe
+verifies assignments only. Visual placement remains to be checked on the LCD.
 
 ## Hardware validation
 
