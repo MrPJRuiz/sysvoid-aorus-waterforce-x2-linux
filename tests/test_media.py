@@ -210,6 +210,38 @@ class MediaTests(unittest.TestCase):
                          [b'\xe2' + requested, b'\xe2' + original])
         c.save.assert_not_called()
 
+    def test_gpu_probe_sends_actual_temperatures_and_restores_only_zones(self, sleep):
+        c = Mock()
+        original = bytes(52)
+        requested = bytearray(original)
+        requested[22] = 1
+        c.query.side_effect = [b'\x99\xdf' + requested, b'\x99\xdf' + original]
+        with patch.object(media, 'read_test_zones', return_value=original), \
+                patch('waterforce_linux.sensors.CpuSensors') as sensors, \
+                patch('waterforce_linux.monitor.read_temperature', return_value=27), \
+                patch('waterforce_linux.telemetry.nvidia_metrics', return_value={'gpu_temp': 35}) as gpu:
+            sensors.return_value.load.return_value = 10
+            sensors.return_value.freq_mhz.return_value = 1500
+            result = media.test_gpu_overlay(c, 2)
+        self.assertEqual(result['gpu_temp_c'], 35)
+        gpu.assert_called_with(2)
+        sent = [call.args[0] for call in c.send.call_args_list]
+        self.assertEqual([p for p in sent if p[0] == 0xe2],
+                         [b'\xe2' + requested, b'\xe2' + original])
+        self.assertEqual([(p[3], p[14]) for p in sent if p[0] == 0xe0], [(27, 35)] * 4)
+        c.save.assert_not_called()
+
+    def test_gpu_probe_missing_sensor_does_not_write(self, sleep):
+        c = Mock()
+        with patch.object(media, 'read_test_zones', return_value=bytes(52)), \
+                patch('waterforce_linux.sensors.CpuSensors'), \
+                patch('waterforce_linux.monitor.read_temperature', return_value=27), \
+                patch('waterforce_linux.telemetry.nvidia_metrics', return_value={}):
+            with self.assertRaisesRegex(RuntimeError, 'temperature unavailable'):
+                media.test_gpu_overlay(c, 0)
+        c.send.assert_not_called()
+        c.save.assert_not_called()
+
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()
         with patch.object(c, 'save', wraps=c.save) as save, patch.object(

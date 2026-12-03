@@ -74,6 +74,20 @@ moves the temperature selection from zone 1 to an empty zone 2 for five
 seconds, then restores the original zone table without saving. The probe
 verifies assignments only. Visual placement remains to be checked on the LCD.
 
+The Windows module also offers GPU temperature as a zone metric. To test CPU
+temperature on the left and NVIDIA GPU temperature on the right on the X II
+360 ICE F2.0, start with CPU temperature visible in zone 1 and zone 2 empty:
+
+```sh
+sudo python3.11 -m waterforce_linux media --manage-service test-gpu-overlay
+```
+
+The probe sends real CPU and NVIDIA GPU readings for about six seconds, then
+restores the previous zones and resumes the normal monitor. It leaves the
+animation selected and makes no flash save. Use `--gpu-index N` to select
+another NVIDIA GPU. Continuous GPU display needs a monitor supplying GPU
+telemetry.
+
 ## Hardware validation
 
 On X II 240 F2.0, a 2,960-byte stationary blue/yellow test image and a

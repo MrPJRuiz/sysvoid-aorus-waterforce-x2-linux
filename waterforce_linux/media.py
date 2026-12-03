@@ -209,8 +209,8 @@ def test_cpu_overlay(c):
             'saved': False, 'visible_change_verified': False}
 
 
-def test_cpu_overlay_zone(c):
-    """Try zone 2 briefly and restore the complete custom-mode zone table."""
+def read_test_zones(c):
+    """Read the verified model and the two zones used by the LCD tests."""
     if not read_cpu_overlay_flags(c)[2]:
         raise RuntimeError('Show the CPU overlay before running the zone test')
     if c.firmware() != '2.0' or c.model() != 'GP-AORUS WATERFORCE X II 360I':
@@ -219,27 +219,72 @@ def test_cpu_overlay_zone(c):
     if (len(original) != 52 or any(flag not in (0, 1) for flag in original)
             or original[:13] != bytes([0, 0, 0, 1] + [0] * 9) or any(original[13:26])):
         raise RuntimeError('The zone probe requires only temperature in zone 1 and an empty zone 2')
-    requested = bytearray(original)
-    requested[3], requested[16] = 0, 1
+    return original
 
+
+@contextmanager
+def temporary_display_zones(c, original, requested):
     def write_zones(zones):
         c.send(b'\xe2' + zones)
         time.sleep(.2)
         if c.query(b'\xdf')[2:54] != zones:
             raise RuntimeError('Display zones did not match the requested settings')
 
-    print('Watch where the temperature appears. The original zones will be restored automatically.',
-          file=sys.stderr, flush=True)
     try:
         write_zones(requested)
-        time.sleep(5)
+        yield
     finally:
         try:
             write_zones(original)
         except (OSError, RuntimeError, CoolerError) as exc:
             raise RuntimeError(f'Could not verify restoration of the display zones: {exc}') from exc
+
+
+def test_cpu_overlay_zone(c):
+    """Try zone 2 briefly and restore the complete custom-mode zone table."""
+    original = read_test_zones(c)
+    requested = bytearray(original)
+    requested[3], requested[16] = 0, 1
+    print('Watch where the temperature appears. The original zones will be restored automatically.',
+          file=sys.stderr, flush=True)
+    with temporary_display_zones(c, original, requested):
+        time.sleep(5)
     return {'requested_zone': 2, 'original_zones_restored': True, 'saved': False,
             'visible_change_verified': False}
+
+
+def test_gpu_overlay(c, gpu_index):
+    """Try real CPU and NVIDIA temperatures in zones 1 and 2."""
+    from .monitor import f2_sensor_payload, read_temperature
+    from .sensors import CpuSensors
+    from .telemetry import nvidia_metrics
+
+    original = read_test_zones(c)
+    sensors = CpuSensors()
+
+    def sample():
+        cpu = read_temperature(sensors.temp_path)
+        gpu = nvidia_metrics(gpu_index).get('gpu_temp')
+        if gpu is None:
+            raise RuntimeError(f'NVIDIA GPU {gpu_index} temperature unavailable')
+        return cpu, gpu, f2_sensor_payload(cpu, sensors.load(), sensors.freq_mhz(),
+                                           extra={'gpu_temp': gpu})
+
+    cpu, gpu, packet = sample()
+    requested = bytearray(original)
+    # GCC's GPUTemperature mask is 512 (bit 9) in the second 13-byte zone.
+    requested[13 + 9] = 1
+    c.send(packet)
+    print('Watch for CPU temperature on the left and GPU temperature on the right.',
+          file=sys.stderr, flush=True)
+    with temporary_display_zones(c, original, requested):
+        for _ in range(3):
+            time.sleep(1.5)
+            cpu, gpu, packet = sample()
+            c.send(packet)
+        time.sleep(1.5)
+    return {'cpu_temp_c': cpu, 'gpu_temp_c': gpu, 'gpu_index': gpu_index,
+            'original_zones_restored': True, 'saved': False, 'visible_change_verified': False}
 
 
 def play(c, name):
@@ -303,6 +348,8 @@ def main(argv=None):
     status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
     sub.add_parser('test-cpu-overlay', help='hide CPU information briefly, then restore without saving')
     sub.add_parser('test-cpu-overlay-zone', help='try zone 2 briefly, then restore without saving')
+    gpu = sub.add_parser('test-gpu-overlay', help='try CPU left and NVIDIA GPU right, then restore')
+    gpu.add_argument('--gpu-index', type=int, default=0)
     overlay = sub.add_parser('cpu-overlay', help='show or hide CPU information without saving')
     overlay.add_argument('visibility', choices=('show', 'hide'))
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
@@ -320,6 +367,8 @@ def main(argv=None):
     show = sub.add_parser('play')
     show.add_argument('name')
     args = p.parse_args(argv)
+    if args.action == 'test-gpu-overlay' and args.gpu_index < 0:
+        p.error('--gpu-index must be nonnegative')
     if args.action == 'prepare':
         prepare(args.source, args.output, args.duration, args.fit)
         print(json.dumps({'prepared': str(args.output)}))
@@ -347,6 +396,8 @@ def main(argv=None):
             result = test_cpu_overlay(c)
         elif args.action == 'test-cpu-overlay-zone':
             result = test_cpu_overlay_zone(c)
+        elif args.action == 'test-gpu-overlay':
+            result = test_gpu_overlay(c, args.gpu_index)
         elif args.action == 'cpu-overlay':
             result = set_cpu_overlay(c, args.visibility == 'show')
         elif args.action == 'temperature':
