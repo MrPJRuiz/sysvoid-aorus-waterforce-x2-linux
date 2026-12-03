@@ -155,32 +155,56 @@ def overlay_status(c, mode, firmware):
     }
 
 
+def read_cpu_overlay_flags(c):
+    if c.screen_mode() != 7 or tuple(map(int, c.firmware().split('.'))) < (2, 0):
+        raise RuntimeError('CPU overlay controls require F2.x or later in custom mode 7')
+    flags = c.query(b'\xc1')[2:5]
+    if len(flags) != 3 or any(flag not in (0, 1) for flag in flags):
+        raise RuntimeError('Unrecognized overlay flags; no settings changed')
+    return flags
+
+
+def write_overlay_flags(c, flags):
+    c.send(b'\xc0' + flags)
+    time.sleep(.2)
+    if c.query(b'\xc1')[2:5] != flags:
+        raise RuntimeError(f'Overlay flags did not read back as {list(flags)}')
+
+
+def restore_overlay_flags(c, flags):
+    try:
+        write_overlay_flags(c, flags)
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError(f'Could not verify restoration of the overlay flags: {exc}') from exc
+
+
+def set_cpu_overlay(c, visible):
+    original = read_cpu_overlay_flags(c)
+    requested = original[:2] + bytes([visible])
+    changed = requested != original
+    if changed:
+        try:
+            write_overlay_flags(c, requested)
+        except (OSError, RuntimeError, KeyboardInterrupt):
+            restore_overlay_flags(c, original)
+            raise
+    return {'show_cpu_info': visible, 'changed': changed, 'saved': False,
+            'visible_change_verified': False}
+
+
 def test_cpu_overlay(c):
     """Hide CPU information for five seconds, then restore the original flags."""
-    if c.screen_mode() != 7 or tuple(map(int, c.firmware().split('.'))) < (2, 0):
-        raise RuntimeError('The overlay test requires F2.x or later in custom mode 7')
-    original = c.query(b'\xc1')[2:5]
-    if len(original) != 3 or any(flag not in (0, 1) for flag in original):
-        raise RuntimeError('Unrecognized overlay flags; no settings changed')
+    original = read_cpu_overlay_flags(c)
     if original[2] == 0:
         raise RuntimeError('CPU information is already disabled; no settings changed')
     hidden = original[:2] + b'\x00'
 
-    def set_flags(flags):
-        c.send(b'\xc0' + flags)
-        time.sleep(.2)
-        if c.query(b'\xc1')[2:5] != flags:
-            raise RuntimeError(f'Overlay flags did not read back as {list(flags)}')
-
     print('Watch the LCD now. The test will restore the original flags automatically.', file=sys.stderr, flush=True)
     try:
-        set_flags(hidden)
+        write_overlay_flags(c, hidden)
         time.sleep(5)
     finally:
-        try:
-            set_flags(original)
-        except (OSError, RuntimeError) as exc:
-            raise RuntimeError(f'Could not verify restoration of the overlay flags: {exc}') from exc
+        restore_overlay_flags(c, original)
     return {'cpu_info_hidden_readback': True, 'original_flags_restored': True,
             'saved': False, 'visible_change_verified': False}
 
@@ -245,6 +269,8 @@ def main(argv=None):
     status = sub.add_parser('playback-status', help='read media order and selection without changing settings')
     status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
     sub.add_parser('test-cpu-overlay', help='hide CPU information briefly, then restore without saving')
+    overlay = sub.add_parser('cpu-overlay', help='show or hide CPU information without saving')
+    overlay.add_argument('visibility', choices=('show', 'hide'))
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
     convert = sub.add_parser('prepare', help='offline conversion, no USB access')
     convert.add_argument('source')
@@ -285,6 +311,8 @@ def main(argv=None):
                 result['overlay'] = overlay_status(c, result['mode'], result['firmware'])
         elif args.action == 'test-cpu-overlay':
             result = test_cpu_overlay(c)
+        elif args.action == 'cpu-overlay':
+            result = set_cpu_overlay(c, args.visibility == 'show')
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)

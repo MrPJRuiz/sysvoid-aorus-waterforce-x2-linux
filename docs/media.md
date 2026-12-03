@@ -55,6 +55,22 @@ Apply/Save. It reports the carousel interval separately because a single clip
 loops without switching to another file. The status includes `visible_playback_verified: false` because
 the device exposes configuration, while visible playback requires observing the LCD.
 
+## CPU temperature over custom playback
+
+On the tested X II 360 ICE F2.0, hiding CPU information removes the live
+temperature while the selected animation keeps playing. Select the desired
+visibility while custom mode is active:
+
+```sh
+sudo python3.11 -m waterforce_linux media --manage-service cpu-overlay hide
+sudo python3.11 -m waterforce_linux media --manage-service cpu-overlay show
+```
+
+The control preserves the text and logo flags and verifies the new value by
+reading it back. The command sends no Apply/Save request. Visibility may revert
+after power cycling or changing display modes. The position of the field is
+not controlled here.
+
 ## Hardware validation
 
 On X II 240 F2.0, a 2,960-byte stationary blue/yellow test image and a

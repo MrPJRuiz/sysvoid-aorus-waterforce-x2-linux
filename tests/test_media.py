@@ -140,6 +140,31 @@ class MediaTests(unittest.TestCase):
         self.assertIsNone(media.overlay_status(c, 7, '1.2'))
         c.query.assert_not_called()
 
+    def test_cpu_overlay_toggle_changes_only_cpu_flag_and_skips_noop(self, sleep):
+        c = Mock()
+        c.screen_mode.return_value = 7
+        c.firmware.return_value = '2.0'
+        hidden = b'\x99\xc1\x01\x00\x00'
+        shown = b'\x99\xc1\x01\x00\x01'
+        c.query.side_effect = [hidden, shown, shown, shown, hidden]
+        self.assertTrue(media.set_cpu_overlay(c, True)['changed'])
+        self.assertFalse(media.set_cpu_overlay(c, True)['changed'])
+        self.assertTrue(media.set_cpu_overlay(c, False)['changed'])
+        self.assertEqual([call.args[0] for call in c.send.call_args_list],
+                         [b'\xc0\x01\x00\x01', b'\xc0\x01\x00\x00'])
+        c.save.assert_not_called()
+
+    def test_cpu_overlay_toggle_restores_original_on_bad_readback(self, sleep):
+        c = Mock()
+        c.screen_mode.return_value = 7
+        c.firmware.return_value = '2.0'
+        original = b'\x99\xc1\x00\x01\x01'
+        c.query.side_effect = [original, original, original]
+        with self.assertRaisesRegex(RuntimeError, 'did not read back'):
+            media.set_cpu_overlay(c, False)
+        c.send.assert_called_with(b'\xc0\x00\x01\x01')
+        c.save.assert_not_called()
+
     def test_overlay_probe_preserves_other_flags_and_restores(self, sleep):
         c = Mock()
         c.screen_mode.return_value = 7
