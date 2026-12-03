@@ -232,7 +232,8 @@ def main(argv=None):
             result = {'files': list_media(c), 'free_kb': c.storage_free_kb(), 'mode': c.screen_mode()}
         elif args.action == 'playback-status':
             names = list_media(c)
-            result = {'files': names, **playback_status(c, names)}
+            result = {'model': c.model(), 'firmware': c.firmware(),
+                      'files': names, **playback_status(c, names)}
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)

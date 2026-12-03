@@ -66,6 +66,13 @@ blue/yellow picture after Apply/Save. Returning to CPU temperature also passed
 settings readback; mode selection must precede per-mode display-field updates.
 Other models and power-cycle persistence are untested.
 
+On one X II 360 ICE F2.0, the owner confirmed the Alpha 3 cyan sweep moved
+while the CPU temperature on the left continued to update. The exported MKV
+contained no temperature graphics. Mode 7 persisted after the monitor resumed.
+The controls for placement and visibility of that temperature field remain
+unverified. Include the model and firmware from `playback-status` when comparing
+reports across units.
+
 ## Protocol
 
 The transport and conversion derive from RigDeck (see [NOTICE](../NOTICE.md)),

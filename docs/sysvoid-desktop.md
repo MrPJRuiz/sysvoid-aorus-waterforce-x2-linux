@@ -28,8 +28,8 @@ in the launching terminal. A terminal interrupt exits with status 130.
 
 **Prepare JARVIS loop** produces a four-second cyan dial animation without any
 sensor readings. The native `jarvis` preset uses AORUS artwork and real device
-telemetry. The protocol documents custom video playback as a separate display
-mode, and compositing live telemetry over custom media remains unverified.
-Studio has no apply or upload control.
+telemetry. On one X II 360 ICE F2.0, live CPU temperature remained visible
+beside the custom animation. Control over that field is unverified. Studio
+has no apply or upload control.
 
 See the [media guide](media.md) for input formats and encoding details.

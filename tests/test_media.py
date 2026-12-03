@@ -1,3 +1,6 @@
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
+import json
 import unittest
 from unittest.mock import patch
 from waterforce_linux import media
@@ -101,6 +104,22 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(status['interval_seconds'], 5)
         self.assertEqual(status['selected_files'], ['original.mkv'])
         save.assert_called_once()
+
+    def test_status_command_includes_device_identity_without_saving(self, sleep):
+        c = FakeCooler()
+        c.mode = 7
+        c.position = 1
+        with patch.object(media, 'idle_device', return_value=nullcontext(c)), \
+                patch.object(c, 'model', create=True, return_value='WATERFORCE X II 360I'), \
+                patch.object(c, 'firmware', create=True, return_value='2.0'), \
+                redirect_stdout(StringIO()) as out:
+            media.main(['playback-status'])
+        status = json.loads(out.getvalue())
+        self.assertEqual(status['model'], 'WATERFORCE X II 360I')
+        self.assertEqual(status['firmware'], '2.0')
+        self.assertEqual(status['selected_files'], ['original.mkv'])
+        self.assertEqual(c.sent, [b'\xf3\x02'])
+        self.assertFalse(c.saved)
 
     def test_post_save_mismatch_never_retries_save(self, sleep):
         c = FakeCooler()
