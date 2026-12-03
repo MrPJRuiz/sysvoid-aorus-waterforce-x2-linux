@@ -27,7 +27,7 @@ def read_temperature(path):
     return round(value / 1000)
 
 
-def f2_sensor_payload(temperature, load, frequency_mhz):
+def f2_sensor_payload(temperature, load, frequency_mhz, *, extra=None):
     # AorusLcdService 26.08: SendCoolerData47A5EElite, 24 bytes including 0x99.
     if not 1 <= temperature <= 110:
         raise ValueError("invalid CPU temperature")
@@ -37,6 +37,18 @@ def f2_sensor_payload(temperature, load, frequency_mhz):
     report[6] = max(0, min(255, frequency_mhz // 1000))
     report[7] = (max(0, frequency_mhz) // 100) % 10
     report[11] = max(0, min(100, load))
+    if extra:
+        for key, offset, limit in (("memory_load", 14, 100), ("gpu_temp", 15, 125),
+                                   ("gpu_load", 18, 100), ("gpu_vram", 21, 100)):
+            value = extra.get(key)
+            if isinstance(value, int) and 0 <= value <= limit:
+                report[offset] = value
+        clock = extra.get("gpu_clock_mhz")
+        if isinstance(clock, int) and 0 <= clock <= 255999:
+            report[16], report[17] = clock // 1000, (clock // 100) % 10
+        power = extra.get("gpu_power")
+        if isinstance(power, int) and 0 <= power <= 65535:
+            report[19:21] = power.to_bytes(2, "big")
     return bytes(report[1:])  # Cooler.send adds report ID.
 
 
@@ -45,7 +57,7 @@ def stop(signum, frame):
     running = False
 
 
-def run(once=False, sensor=None):
+def run(once=False, sensor=None, extended=False, gpu_index=0):
     sensors = CpuSensors()
     if sensor:
         sensors.temp_path = sensor
@@ -91,7 +103,11 @@ def run(once=False, sensor=None):
                     last_label = label
                 last_label_check = now
             if firmware >= (2, 0):
-                cooler.send(f2_sensor_payload(temperature, sensors.load(), sensors.freq_mhz()))
+                extra = None
+                if extended and firmware == (2, 0):
+                    from .telemetry import snapshot
+                    extra = snapshot(gpu_index)
+                cooler.send(f2_sensor_payload(temperature, sensors.load(), sensors.freq_mhz(), extra=extra))
             else:
                 cooler.send_sensors(cpu_temp=temperature, cpu_load=sensors.load(),
                                     ghz_tenths=sensors.freq_mhz() // 100,
@@ -111,10 +127,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--sensor", help="explicit CPU hwmon temp*_input path")
+    parser.add_argument("--extended", action="store_true", help="experimental F2.0 RAM/NVIDIA telemetry; disabled by default")
+    parser.add_argument("--gpu-index", type=int, default=0, help="NVIDIA device index for extended telemetry")
     args = parser.parse_args(argv)
+    if args.gpu_index < 0:
+        parser.error("--gpu-index must be nonnegative")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     global running
     running = True
-    run(args.once, args.sensor)
+    run(args.once, args.sensor, args.extended, args.gpu_index)

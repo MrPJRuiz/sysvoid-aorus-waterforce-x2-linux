@@ -19,6 +19,8 @@ PRESETS = {
     'temp-clock': {'title': '溫度＋頻率', 'mode': 4, 'zones': [8, 4, 0, 0]},
     'dashboard': {'title': '溫度／頻率／使用率／風扇', 'mode': 4, 'zones': [8, 4, 16, 1]},
     'cooling': {'title': '溫度／風扇與水泵輪播／頻率', 'mode': 3, 'zones': [8, 3, 4, 0]},
+    'jarvis': {'title': 'JARVIS / cyan live telemetry', 'mode': 2, 'zones': [12, 0, 0, 0],
+               'colors': bytes.fromhex('45d9ff 67e8f9 a5f3fc ffffff')},
     'network': {'title': '本機 IPv4＋溫度與頻率輪播', 'mode': 2, 'zones': [12, 0, 0, 0]},
 }
 COLORS = bytes.fromhex('ffb347 45d9ff b5ff70 ffffff')
@@ -64,6 +66,8 @@ def read_config(path=CONFIG):
 
 def live_label(config):
     from .sensors import cpu_name
+    if config.get('preset') == 'jarvis':
+        return 'JARVIS ONLINE'
     if config.get('preset') == 'network':
         address = local_ip(config.get('interface'))
         return 'IP ' + address if address else 'IP OFFLINE'
@@ -97,12 +101,12 @@ def apply(c, name, label=None):
     time.sleep(.2)
     flags = bytes((mask >> bit) & 1 for mask in preset['zones'] for bit in range(width))
     c.send(b'\xe2' + flags)
-    c.send(bytes([0xe4, mode]) + COLORS)
+    c.send(bytes([0xe4, mode]) + preset.get('colors', COLORS))
     c.send(b'\xaa\x03\x03\x03')  # 3 seconds per selected item in rotating zones
     c.send(b'\xac\x00')
     if mode == 2:
         c.send(b'\xae\x01')
-        c.send_cpu_name(label or 'IP OFFLINE')
+        c.send_cpu_name(label or live_label({'preset': name}))
     time.sleep(.2)
     if c.screen_mode() != mode or c.query(b'\xdf')[2:2+len(flags)] != flags:
         raise RuntimeError('Preset readback failed; settings were not saved')
@@ -140,7 +144,7 @@ def main(argv=None):
         names = list(PRESETS)
         for i, name in enumerate(names, 1):
             print(f'{i}. {PRESETS[name]["title"]} ({name})')
-        answer = input('選擇預設 / Choose 1–6 (Enter to cancel): ').strip()
+        answer = input(f'選擇預設 / Choose 1–{len(names)} (Enter to cancel): ').strip()
         if not answer:
             return
         if not answer.isdigit() or not 1 <= int(answer) <= len(names):
