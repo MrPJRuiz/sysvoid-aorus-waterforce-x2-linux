@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from .device import CHUNK, Cooler
+from .device import CHUNK, Cooler, CoolerError
 from .firmware import require_idle
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -174,7 +174,7 @@ def write_overlay_flags(c, flags):
 def restore_overlay_flags(c, flags):
     try:
         write_overlay_flags(c, flags)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, CoolerError) as exc:
         raise RuntimeError(f'Could not verify restoration of the overlay flags: {exc}') from exc
 
 
@@ -185,7 +185,7 @@ def set_cpu_overlay(c, visible):
     if changed:
         try:
             write_overlay_flags(c, requested)
-        except (OSError, RuntimeError, KeyboardInterrupt):
+        except (OSError, RuntimeError, CoolerError, KeyboardInterrupt):
             restore_overlay_flags(c, original)
             raise
     return {'show_cpu_info': visible, 'changed': changed, 'saved': False,
