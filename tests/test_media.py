@@ -71,6 +71,26 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(c.position, 2)
         self.assertTrue(c.saved)
         self.assertFalse(any(p[0] in (0xf0, 0xfe) for p in c.sent))
+    def test_read_only_status_maps_positions_and_reports_unknown_slots(self, sleep):
+        c = FakeCooler()
+        c.mode = 7
+        c.position = 1
+        status = media.playback_status(c)
+        self.assertEqual(status['selected_files'], ['original.mkv'])
+        self.assertFalse(status['visible_playback_verified'])
+        c.position = 3
+        self.assertEqual(media.playback_status(c)['selected_files'], [None])
+        self.assertEqual(c.sent, [b'\xf3\x02'] * 2)
+        self.assertFalse(c.saved)
+
+    def test_post_save_mismatch_never_retries_save(self, sleep):
+        c = FakeCooler()
+        with patch.object(c, 'save', wraps=c.save) as save, patch.object(
+                c, 'screen_mode', side_effect=[7, 1]):
+            with self.assertRaisesRegex(RuntimeError, 'after Apply/Save'):
+                media.play(c, 'original.mkv')
+        save.assert_called_once()
+
     def test_readback_failure_does_not_save(self, sleep):
         c = FakeCooler()
         with patch.object(c, 'screen_mode', return_value=1):

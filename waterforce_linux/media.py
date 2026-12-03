@@ -124,6 +124,22 @@ def upload(c, data, name, timeout=30):
     raise TimeoutError('Upload not confirmed in directory; playback was not changed')
 
 
+def playback_status(c, names=None):
+    mode = c.screen_mode()
+    names = list_media(c) if names is None else names
+    positions = []
+    interval = None
+    if mode == 7:
+        reply = c.query(b'\xfd\x07', match=2)
+        interval = reply[3]
+        positions = list(reply[4:].split(b'\x00', 1)[0])
+    return {
+        'mode': mode, 'interval_seconds': interval, 'positions': positions,
+        'selected_files': [names[pos - 1] if pos <= len(names) else None for pos in positions],
+        'visible_playback_verified': False,
+    }
+
+
 def play(c, name):
     names = list_media(c)
     if name not in names:
@@ -135,12 +151,18 @@ def play(c, name):
     c.send(b'\xfb\x0a\x07')  # screen-mode loop contains only Custom GIF
     c.send(b'\xe7\x07\x00')
     time.sleep(.2)
-    selection = c.query(b'\xfd\x07', match=2)
-    if c.screen_mode() != 7 or selection[4] != position or selection[5] != 0:
-        raise RuntimeError('Playback settings readback mismatch')
-    # F2.0 can report staged settings without displaying them until Apply/Save.
+    def check(phase, names=None):
+        status = playback_status(c, names)
+        if (status['mode'] != 7 or status['interval_seconds'] != 10
+                or status['positions'] != [position] or status['selected_files'] != [name]):
+            raise RuntimeError(f'Playback selection {phase} did not match {name!r}: {status}')
+        return status
+
+    check('before Apply/Save', names)
+    # Firmware can echo staged settings before Apply/Save.
     c.save()
     time.sleep(.5)
+    return check('after Apply/Save (already sent once)')
 
 
 @contextmanager
@@ -168,6 +190,7 @@ def main(argv=None):
     p.add_argument('--manage-service', action='store_true', help='root: temporarily stop/resume active temperature service')
     sub = p.add_subparsers(dest='action', required=True)
     sub.add_parser('list')
+    sub.add_parser('playback-status', help='read media order and selection without changing settings')
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
     convert = sub.add_parser('prepare', help='offline conversion, no USB access')
     convert.add_argument('source')
@@ -200,15 +223,17 @@ def main(argv=None):
     with idle_device(args.manage_service) as c:
         if args.action == 'list':
             result = {'files': list_media(c), 'free_kb': c.storage_free_kb(), 'mode': c.screen_mode()}
+        elif args.action == 'playback-status':
+            names = list_media(c)
+            result = {'files': names, **playback_status(c, names)}
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)
         elif args.action == 'upload':
             files = upload(c, data, args.name)
-            if args.play:
-                play(c, args.name)
             result = {'uploaded': args.name, 'bytes': len(data), 'playing': args.play, 'files': files}
+            if args.play:
+                result['playback'] = play(c, args.name)
         else:
-            play(c, args.name)
-            result = {'playing': args.name, 'saved': True}
+            result = {'playing': args.name, 'saved': True, 'playback': play(c, args.name)}
     print(json.dumps(result, ensure_ascii=False))

@@ -20,6 +20,9 @@ python3.11 -m waterforce_linux media prepare photo.png preview.mkv
 # List stored media:
 sudo python3.11 -m waterforce_linux media --manage-service list
 
+# Inspect configured playback without saving or uploading:
+sudo python3.11 -m waterforce_linux media --manage-service playback-status
+
 # Upload a picture and show it:
 sudo python3.11 -m waterforce_linux media --manage-service upload photo.png --name photo.mkv --play
 
@@ -47,8 +50,9 @@ this step. Upload without `--play` only stores the file.
 Existing filenames are refused (case-insensitive), and existing files are never
 deleted or reordered. Choose a new `.mkv` name, at most 64 UTF-8 bytes. Uploads
 check free space, stop on write failure, and require the new name to appear in
-the directory before switching playback. Directory and playback readback are
-not a content checksum or proof that the LCD decoded the file correctly.
+the directory before switching playback. Selection readback checks the interval, positions and filenames before and
+after Apply/Save. The status includes `visible_playback_verified: false` because
+the device exposes configuration, while visible playback requires observing the LCD.
 
 ## Hardware validation
 
