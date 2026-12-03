@@ -11,6 +11,7 @@ real CPU temperature, frequency and utilization every 1.5 seconds.
 | `temp-clock` | 溫度＋頻率 / temperature + frequency |
 | `dashboard` | 溫度、頻率、使用率、風扇 RPM / four information zones |
 | `cooling` | 溫度、風扇與水泵輪播、頻率 / temperature, alternating fan/pump RPM, frequency |
+| `jarvis` | 青色原生 CPU 溫度與頻率 / cyan native CPU temperature and frequency |
 | `network` | 本機 IPv4，搭配溫度與頻率輪播 / local IPv4 plus rotating temperature/frequency |
 
 The native layouts retain the manufacturer's background/artwork. Colors are
@@ -26,9 +27,11 @@ entry point is installed, replace that prefix with `waterforce-linux`.
 ```sh
 # No hardware access / 列出選項
 python3.11 -m waterforce_linux preset list
+python3.11 -m waterforce_linux preset list --language zh-TW
 
 # Interactive menu / 數字選單
 sudo python3.11 -m waterforce_linux preset --manage-service choose
+# Add --language zh-TW after choose for the Traditional Chinese menu.
 
 # Select by name / 直接指定
 sudo python3.11 -m waterforce_linux preset --manage-service apply temp-clock

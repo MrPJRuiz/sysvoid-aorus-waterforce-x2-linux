@@ -7,13 +7,16 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
-from .device import CHUNK, Cooler
+from .device import CHUNK, Cooler, CoolerError
 from .firmware import require_idle
 
 MAX_BYTES = 32 * 1024 * 1024
+STILL_FORMATS = ('.png', '.jpg', '.jpeg', '.webp', '.bmp')
+VIDEO_FORMATS = ('.gif', '.mp4', '.mkv', '.mov', '.webm')
 
 
 def validate_name(name):
@@ -33,26 +36,28 @@ def run_media_tool(args):
 def prepare(source, output, duration=10, fit='contain'):
     source = Path(source).expanduser().resolve(strict=True)
     output = Path(output).expanduser().resolve()
-    if not source.is_file() or source.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.mp4', '.mkv', '.mov', '.webm'):
+    suffix = source.suffix.lower()
+    if not source.is_file() or suffix not in STILL_FORMATS + VIDEO_FORMATS:
         raise ValueError('Expected a local PNG/JPEG/WebP/BMP/GIF/MP4/MKV/MOV/WebM file')
     if not 1 <= duration <= 60:
         raise ValueError('Duration must be 1–60 seconds')
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg or not shutil.which('ffprobe'):
         raise RuntimeError('Install ffmpeg (with libx264) and ffprobe and put them on PATH')
-    # Restrict input protocols: local media must not fetch referenced network resources.
-    args = [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe']
-    if source.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp', '.bmp'):
-        args += ['-loop', '1']
+    # Local files only. Exclude playlist demuxers and image sequence expansion.
+    args = [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
+            '-format_whitelist', 'image2,gif,mov,matroska']
+    if suffix in STILL_FORMATS:
+        args += ['-f', 'image2', '-pattern_type', 'none', '-loop', '1']
     if fit == 'contain':
-        vf = 'scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2:black'
+        vf = 'scale=320:320:force_original_aspect_ratio=decrease:out_range=tv,pad=320:320:(ow-iw)/2:(oh-ih)/2:black'
     elif fit == 'crop':
-        vf = "crop='min(iw,ih)':'min(iw,ih)',scale=320:320:flags=lanczos"
+        vf = "crop='min(iw,ih)':'min(iw,ih)',scale=320:320:flags=lanczos:out_range=tv"
     else:
         raise ValueError('fit must be contain or crop')
     args += ['-i', str(source), '-t', str(duration), '-map', '0:v:0', '-vf',
              vf + ',setsar=1,fps=25,format=yuv420p', '-an', '-sn', '-dn', '-map_metadata', '-1',
-             '-c:v', 'libx264', '-threads', '2', '-profile:v', 'main', '-level', '3.1',
+             '-c:v', 'libx264', '-color_range', 'tv', '-threads', '2', '-profile:v', 'main', '-level', '3.1',
              '-b:v', '1000k', '-bf', '0', '-f', 'matroska', str(output)]
     run_media_tool(args)
     validate_encoded(output)
@@ -120,23 +125,198 @@ def upload(c, data, name, timeout=30):
     raise TimeoutError('Upload not confirmed in directory; playback was not changed')
 
 
+def playback_status(c, names=None):
+    mode = c.screen_mode()
+    names = list_media(c) if names is None else names
+    positions = []
+    interval = None
+    if mode == 7:
+        reply = c.query(b'\xfd\x07', match=2)
+        interval = reply[3]
+        positions = list(reply[4:].split(b'\x00', 1)[0])
+    return {
+        'mode': mode, 'interval_seconds': interval, 'positions': positions,
+        'selected_files': [names[pos - 1] if pos <= len(names) else None for pos in positions],
+        'visible_playback_verified': False,
+    }
+
+
+def overlay_status(c, mode, firmware):
+    """Report custom-mode flags without changing the display."""
+    if mode != 7 or tuple(map(int, firmware.split('.'))) < (2, 0):
+        return None
+    display = c.query(b'\xdf')[2:54]
+    show_text, show_logo, show_cpu_info = c.query(b'\xc1')[2:5]
+    return {
+        'show_text': show_text,
+        'show_aorus_logo': show_logo,
+        'show_cpu_info': show_cpu_info,
+        'display_zones': [list(display[start:start + 13]) for start in range(0, 52, 13)],
+    }
+
+
+def read_cpu_overlay_flags(c):
+    if c.screen_mode() != 7 or tuple(map(int, c.firmware().split('.'))) < (2, 0):
+        raise RuntimeError('CPU overlay controls require F2.x or later in custom mode 7')
+    flags = c.query(b'\xc1')[2:5]
+    if len(flags) != 3 or any(flag not in (0, 1) for flag in flags):
+        raise RuntimeError('Unrecognized overlay flags; no settings changed')
+    return flags
+
+
+def write_overlay_flags(c, flags):
+    c.send(b'\xc0' + flags)
+    time.sleep(.2)
+    if c.query(b'\xc1')[2:5] != flags:
+        raise RuntimeError(f'Overlay flags did not read back as {list(flags)}')
+
+
+def restore_overlay_flags(c, flags):
+    try:
+        write_overlay_flags(c, flags)
+    except (OSError, RuntimeError, CoolerError) as exc:
+        raise RuntimeError(f'Could not verify restoration of the overlay flags: {exc}') from exc
+
+
+def set_cpu_overlay(c, visible):
+    original = read_cpu_overlay_flags(c)
+    requested = original[:2] + bytes([visible])
+    changed = requested != original
+    if changed:
+        try:
+            write_overlay_flags(c, requested)
+        except (OSError, RuntimeError, CoolerError, KeyboardInterrupt):
+            restore_overlay_flags(c, original)
+            raise
+    return {'show_cpu_info': visible, 'changed': changed, 'saved': False,
+            'visible_change_verified': False}
+
+
+def test_cpu_overlay(c):
+    """Hide CPU information for five seconds, then restore the original flags."""
+    original = read_cpu_overlay_flags(c)
+    if original[2] == 0:
+        raise RuntimeError('CPU information is already disabled; no settings changed')
+    hidden = original[:2] + b'\x00'
+
+    print('Watch the LCD now. The test will restore the original flags automatically.', file=sys.stderr, flush=True)
+    try:
+        write_overlay_flags(c, hidden)
+        time.sleep(5)
+    finally:
+        restore_overlay_flags(c, original)
+    return {'cpu_info_hidden_readback': True, 'original_flags_restored': True,
+            'saved': False, 'visible_change_verified': False}
+
+
+def read_test_zones(c):
+    """Read the verified model and the two zones used by the LCD tests."""
+    if not read_cpu_overlay_flags(c)[2]:
+        raise RuntimeError('Show the CPU overlay before running the zone test')
+    if c.firmware() != '2.0' or c.model() != 'GP-AORUS WATERFORCE X II 360I':
+        raise RuntimeError('The zone probe is limited to the X II 360 ICE with firmware 2.0')
+    original = c.query(b'\xdf')[2:54]
+    if (len(original) != 52 or any(flag not in (0, 1) for flag in original)
+            or original[:13] != bytes([0, 0, 0, 1] + [0] * 9) or any(original[13:26])):
+        raise RuntimeError('The zone probe requires only temperature in zone 1 and an empty zone 2')
+    return original
+
+
+@contextmanager
+def temporary_display_zones(c, original, requested):
+    def write_zones(zones):
+        c.send(b'\xe2' + zones)
+        time.sleep(.2)
+        if c.query(b'\xdf')[2:54] != zones:
+            raise RuntimeError('Display zones did not match the requested settings')
+
+    try:
+        write_zones(requested)
+        yield
+    finally:
+        try:
+            write_zones(original)
+        except (OSError, RuntimeError, CoolerError) as exc:
+            raise RuntimeError(f'Could not verify restoration of the display zones: {exc}') from exc
+
+
+def test_cpu_overlay_zone(c):
+    """Try zone 2 briefly and restore the complete custom-mode zone table."""
+    original = read_test_zones(c)
+    requested = bytearray(original)
+    requested[3], requested[16] = 0, 1
+    print('Watch where the temperature appears. The original zones will be restored automatically.',
+          file=sys.stderr, flush=True)
+    with temporary_display_zones(c, original, requested):
+        time.sleep(5)
+    return {'requested_zone': 2, 'original_zones_restored': True, 'saved': False,
+            'visible_change_verified': False}
+
+
+def test_gpu_overlay(c, gpu_index):
+    """Try real CPU and NVIDIA temperatures in zones 1 and 2."""
+    from .monitor import f2_sensor_payload, read_temperature
+    from .sensors import CpuSensors
+    from .telemetry import nvidia_metrics
+
+    original = read_test_zones(c)
+    sensors = CpuSensors()
+
+    def sample():
+        cpu = read_temperature(sensors.temp_path)
+        gpu = nvidia_metrics(gpu_index).get('gpu_temp')
+        if gpu is None:
+            raise RuntimeError(f'NVIDIA GPU {gpu_index} temperature unavailable')
+        return cpu, gpu, f2_sensor_payload(cpu, sensors.load(), sensors.freq_mhz(),
+                                           extra={'gpu_temp': gpu})
+
+    cpu, gpu, packet = sample()
+    requested = bytearray(original)
+    # GCC's GPUTemperature mask is 512 (bit 9) in the second 13-byte zone.
+    requested[13 + 9] = 1
+    c.send(packet)
+    print('Watch for CPU temperature on the left and GPU temperature on the right.',
+          file=sys.stderr, flush=True)
+    with temporary_display_zones(c, original, requested):
+        for _ in range(3):
+            time.sleep(1.5)
+            cpu, gpu, packet = sample()
+            c.send(packet)
+        time.sleep(1.5)
+    return {'cpu_temp_c': cpu, 'gpu_temp_c': gpu, 'gpu_index': gpu_index,
+            'original_zones_restored': True, 'saved': False, 'visible_change_verified': False}
+
+
 def play(c, name):
     names = list_media(c)
     if name not in names:
         raise ValueError('Filename not found on cooler')
-    position = names.index(name) + 1
-    # Select a position in the existing order; never rewrite order or delete files.
-    c.send(bytes([0xf6, 7, 10, position]))
-    time.sleep(.1)
+    # GCC activates the target layout and waits before updating its carousel.
     c.send(b'\xfb\x0a\x07')  # screen-mode loop contains only Custom GIF
     c.send(b'\xe7\x07\x00')
     time.sleep(.2)
-    selection = c.query(b'\xfd\x07', match=2)
-    if c.screen_mode() != 7 or selection[4] != position or selection[5] != 0:
-        raise RuntimeError('Playback settings readback mismatch')
-    # F2.0 can report staged settings without displaying them until Apply/Save.
+    # Resolve the position in the active layout's order without rewriting it.
+    names = list_media(c)
+    if name not in names:
+        raise RuntimeError('Filename disappeared after activating custom mode')
+    position = names.index(name) + 1
+    c.send(bytes([0xf6, 7, 10, position]))
+    time.sleep(.1)
+
+    def check(phase, names=None):
+        status = playback_status(c, names)
+        # The interval controls switching between clips. A one-clip loop can
+        # report a different interval on the 360 ICE without changing selection.
+        if (status['mode'] != 7 or status['positions'] != [position]
+                or status['selected_files'] != [name]):
+            raise RuntimeError(f'Playback selection {phase} did not match {name!r}: {status}')
+        return status
+
+    check('before Apply/Save', names)
+    # Firmware can echo staged settings before Apply/Save.
     c.save()
     time.sleep(.5)
+    return check('after Apply/Save (already sent once)')
 
 
 @contextmanager
@@ -164,6 +344,14 @@ def main(argv=None):
     p.add_argument('--manage-service', action='store_true', help='root: temporarily stop/resume active temperature service')
     sub = p.add_subparsers(dest='action', required=True)
     sub.add_parser('list')
+    status = sub.add_parser('playback-status', help='read media order and selection without changing settings')
+    status.add_argument('--overlay', action='store_true', help='read custom-mode display and visibility flags')
+    sub.add_parser('test-cpu-overlay', help='hide CPU information briefly, then restore without saving')
+    sub.add_parser('test-cpu-overlay-zone', help='try zone 2 briefly, then restore without saving')
+    gpu = sub.add_parser('test-gpu-overlay', help='try CPU left and NVIDIA GPU right, then restore')
+    gpu.add_argument('--gpu-index', type=int, default=0)
+    overlay = sub.add_parser('cpu-overlay', help='show or hide CPU information without saving')
+    overlay.add_argument('visibility', choices=('show', 'hide'))
     temp = sub.add_parser('temperature', help='return to live CPU temperature')
     convert = sub.add_parser('prepare', help='offline conversion, no USB access')
     convert.add_argument('source')
@@ -179,6 +367,8 @@ def main(argv=None):
     show = sub.add_parser('play')
     show.add_argument('name')
     args = p.parse_args(argv)
+    if args.action == 'test-gpu-overlay' and args.gpu_index < 0:
+        p.error('--gpu-index must be nonnegative')
     if args.action == 'prepare':
         prepare(args.source, args.output, args.duration, args.fit)
         print(json.dumps({'prepared': str(args.output)}))
@@ -196,15 +386,28 @@ def main(argv=None):
     with idle_device(args.manage_service) as c:
         if args.action == 'list':
             result = {'files': list_media(c), 'free_kb': c.storage_free_kb(), 'mode': c.screen_mode()}
+        elif args.action == 'playback-status':
+            names = list_media(c)
+            result = {'model': c.model(), 'firmware': c.firmware(),
+                      'files': names, **playback_status(c, names)}
+            if args.overlay:
+                result['overlay'] = overlay_status(c, result['mode'], result['firmware'])
+        elif args.action == 'test-cpu-overlay':
+            result = test_cpu_overlay(c)
+        elif args.action == 'test-cpu-overlay-zone':
+            result = test_cpu_overlay_zone(c)
+        elif args.action == 'test-gpu-overlay':
+            result = test_gpu_overlay(c, args.gpu_index)
+        elif args.action == 'cpu-overlay':
+            result = set_cpu_overlay(c, args.visibility == 'show')
         elif args.action == 'temperature':
             from .__main__ import display_temperature
             result = display_temperature(c, True)
         elif args.action == 'upload':
             files = upload(c, data, args.name)
-            if args.play:
-                play(c, args.name)
             result = {'uploaded': args.name, 'bytes': len(data), 'playing': args.play, 'files': files}
+            if args.play:
+                result['playback'] = play(c, args.name)
         else:
-            play(c, args.name)
-            result = {'playing': args.name, 'saved': True}
+            result = {'playing': args.name, 'saved': True, 'playback': play(c, args.name)}
     print(json.dumps(result, ensure_ascii=False))

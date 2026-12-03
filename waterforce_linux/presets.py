@@ -14,14 +14,14 @@ import time
 CONFIG = Path('/etc/waterforce-linux/preset.json')
 # Display mask bits: fan, pump, CPU clock, CPU temperature, CPU usage.
 PRESETS = {
-    'temperature': {'title': 'CPU 溫度大字', 'mode': 1, 'zones': [8, 0, 0, 0]},
-    'frequency': {'title': 'CPU 頻率大字', 'mode': 1, 'zones': [4, 0, 0, 0]},
-    'temp-clock': {'title': '溫度＋頻率', 'mode': 4, 'zones': [8, 4, 0, 0]},
-    'dashboard': {'title': '溫度／頻率／使用率／風扇', 'mode': 4, 'zones': [8, 4, 16, 1]},
-    'cooling': {'title': '溫度／風扇與水泵輪播／頻率', 'mode': 3, 'zones': [8, 3, 4, 0]},
-    'jarvis': {'title': 'JARVIS / cyan live telemetry', 'mode': 2, 'zones': [12, 0, 0, 0],
+    'temperature': {'title': 'Large CPU temperature', 'title_zh_tw': 'CPU 溫度大字', 'mode': 1, 'zones': [8, 0, 0, 0]},
+    'frequency': {'title': 'Large CPU frequency', 'title_zh_tw': 'CPU 頻率大字', 'mode': 1, 'zones': [4, 0, 0, 0]},
+    'temp-clock': {'title': 'CPU temperature and frequency', 'title_zh_tw': '溫度＋頻率', 'mode': 4, 'zones': [8, 4, 0, 0]},
+    'dashboard': {'title': 'CPU temperature, frequency, utilization, and fan RPM', 'title_zh_tw': '溫度／頻率／使用率／風扇', 'mode': 4, 'zones': [8, 4, 16, 1]},
+    'cooling': {'title': 'CPU temperature and frequency with alternating fan and pump RPM', 'title_zh_tw': '溫度／風扇與水泵輪播／頻率', 'mode': 3, 'zones': [8, 3, 4, 0]},
+    'jarvis': {'title': 'JARVIS / cyan native CPU temperature and frequency', 'title_zh_tw': 'JARVIS／青色原生 CPU 溫度與頻率', 'mode': 2, 'zones': [12, 0, 0, 0],
                'colors': bytes.fromhex('45d9ff 67e8f9 a5f3fc ffffff')},
-    'network': {'title': '本機 IPv4＋溫度與頻率輪播', 'mode': 2, 'zones': [12, 0, 0, 0]},
+    'network': {'title': 'Local IPv4 with alternating CPU temperature and frequency', 'title_zh_tw': '本機 IPv4＋溫度與頻率輪播', 'mode': 2, 'zones': [12, 0, 0, 0]},
 }
 COLORS = bytes.fromhex('ffb347 45d9ff b5ff70 ffffff')
 
@@ -123,16 +123,19 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manage-service', action='store_true')
     sub = p.add_subparsers(dest='action', required=True)
-    sub.add_parser('list', help='list presets without opening USB')
-    sub.add_parser('choose', help='interactive numbered preset menu')
+    listing = sub.add_parser('list', help='list presets without opening USB')
+    menu = sub.add_parser('choose', help='interactive numbered preset menu')
+    for command in (listing, menu):
+        command.add_argument('--language', choices=('en', 'zh-TW'), default='en')
     sub.add_parser('current', help='show saved preset preference and current network label, without USB')
     choose = sub.add_parser('apply')
     choose.add_argument('name', choices=PRESETS)
     choose.add_argument('--interface', help='network preset: choose a specific interface instead of the default route')
     args = p.parse_args(argv)
+    title_key = 'title_zh_tw' if getattr(args, 'language', 'en') == 'zh-TW' else 'title'
     if args.action == 'list':
         for name, preset in PRESETS.items():
-            print(f'{name:14s} {preset["title"]}')
+            print(f'{name:14s} {preset[title_key]}')
         return
     if args.action == 'current':
         config = read_config()
@@ -143,8 +146,10 @@ def main(argv=None):
             p.error('choose needs an interactive terminal; use apply NAME in scripts')
         names = list(PRESETS)
         for i, name in enumerate(names, 1):
-            print(f'{i}. {PRESETS[name]["title"]} ({name})')
-        answer = input(f'選擇預設 / Choose 1–{len(names)} (Enter to cancel): ').strip()
+            print(f'{i}. {PRESETS[name][title_key]} ({name})')
+        prompt = (f'選擇預設 1–{len(names)}（按 Enter 取消）：' if args.language == 'zh-TW'
+                  else f'Choose 1–{len(names)} (Enter to cancel): ')
+        answer = input(prompt).strip()
         if not answer:
             return
         if not answer.isdigit() or not 1 <= int(answer) <= len(names):
