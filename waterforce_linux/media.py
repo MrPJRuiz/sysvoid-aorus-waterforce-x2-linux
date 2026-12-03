@@ -49,14 +49,14 @@ def prepare(source, output, duration=10, fit='contain'):
     if suffix in STILL_FORMATS:
         args += ['-f', 'image2', '-pattern_type', 'none', '-loop', '1']
     if fit == 'contain':
-        vf = 'scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2:black'
+        vf = 'scale=320:320:force_original_aspect_ratio=decrease:out_range=tv,pad=320:320:(ow-iw)/2:(oh-ih)/2:black'
     elif fit == 'crop':
-        vf = "crop='min(iw,ih)':'min(iw,ih)',scale=320:320:flags=lanczos"
+        vf = "crop='min(iw,ih)':'min(iw,ih)',scale=320:320:flags=lanczos:out_range=tv"
     else:
         raise ValueError('fit must be contain or crop')
     args += ['-i', str(source), '-t', str(duration), '-map', '0:v:0', '-vf',
              vf + ',setsar=1,fps=25,format=yuv420p', '-an', '-sn', '-dn', '-map_metadata', '-1',
-             '-c:v', 'libx264', '-threads', '2', '-profile:v', 'main', '-level', '3.1',
+             '-c:v', 'libx264', '-color_range', 'tv', '-threads', '2', '-profile:v', 'main', '-level', '3.1',
              '-b:v', '1000k', '-bf', '0', '-f', 'matroska', str(output)]
     run_media_tool(args)
     validate_encoded(output)
