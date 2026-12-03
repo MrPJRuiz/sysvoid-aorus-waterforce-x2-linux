@@ -12,20 +12,30 @@ _TEMP_DRIVERS = ("k10temp", "zenpower", "coretemp")
 def _find_cpu_temp_input() -> str | None:
     for hw in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
         try:
-            name = open(os.path.join(hw, "name")).read().strip()
+            with open(os.path.join(hw, "name")) as stream:
+                name = stream.read().strip()
         except OSError:
             continue
         if name not in _TEMP_DRIVERS:
             continue
-        # Prefer Tctl (AMD) / Package id 0 (Intel), else temp1.
+        # Labels and input nodes can disappear when devices are re-enumerated.
+        candidates = {}
         for lbl in sorted(glob.glob(os.path.join(hw, "temp*_label"))):
-            label = open(lbl).read().strip()
-            if label in ("Tctl", "Tdie", "Package id 0"):
-                return lbl.replace("_label", "_input")
-        if os.path.exists(os.path.join(hw, "temp1_input")):
-            return os.path.join(hw, "temp1_input")
+            try:
+                with open(lbl) as stream:
+                    label = stream.read().strip()
+            except OSError:
+                continue
+            path = lbl.removesuffix("_label") + "_input"
+            if os.path.isfile(path):
+                candidates.setdefault(label, path)
+        for label in ("Tctl", "Tdie", "Package id 0"):
+            if label in candidates:
+                return candidates[label]
+        fallback = os.path.join(hw, "temp1_input")
+        if os.path.isfile(fallback):
+            return fallback
     return None
-
 
 def cpu_name() -> str:
     with open("/proc/cpuinfo") as f:
@@ -92,7 +102,8 @@ class CpuSensors:
         freqs = []
         for p in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"):
             try:
-                freqs.append(int(open(p).read()))
-            except OSError:
+                with open(p) as stream:
+                    freqs.append(int(stream.read()))
+            except (OSError, ValueError):
                 pass
         return sum(freqs) // len(freqs) // 1000 if freqs else 0
